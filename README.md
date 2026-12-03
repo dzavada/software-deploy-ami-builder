@@ -59,8 +59,12 @@ in-house tools.
   SSM status. The deploy form and Settings have **Browse…** pickers that use the
   same lists.
 - **AI assistant**: Claude, OpenAI, Gemini, or **Amazon Bedrock** generates or fixes
-  `install.yaml`. Bedrock uses your AWS credentials, and the model dropdown is filled
-  from the models and inference profiles available in your Bedrock region. It sees
+  `install.yaml`. Bedrock uses your AWS credentials, and the model dropdown lists
+  every text model in your Bedrock region from every provider (Amazon Nova, Anthropic
+  Claude, Meta Llama, Mistral, DeepSeek, OpenAI, Qwen and others), grouped by
+  provider. It includes on-demand models, inference profiles and your own application
+  profiles. Legacy models are marked; image, video, embedding and rerank models are
+  left out because they can't write YAML. The assistant sees
   the folder's file names and your current YAML. The default provider and model are
   set under **Settings → AI assistant**. Choosing a different one in the editor also
   makes it the new default. A Markdown fence around the YAML in an answer is removed

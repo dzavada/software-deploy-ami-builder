@@ -89,7 +89,12 @@ async function loadSettings() {
   $("#s-bedrock-region").value = s.bedrock_region;
   if (!$("#s-bedrock-model").value || bedrockModels === null) {
     $("#s-bedrock-model").innerHTML = bedrockModels ? bedrockOptions(s.bedrock_model)
-      : `<option value="${esc(s.bedrock_model)}">${esc(s.bedrock_model || "(click Load to list models)")}</option>`;
+      : `<option value="${esc(s.bedrock_model)}">${esc(s.bedrock_model || (s.ai_configured.bedrock ? "Loading models…" : "(click Load to list models)"))}</option>`;
+    // With AWS credentials, list every model straight away instead of waiting for Load.
+    if (!bedrockModels && s.ai_configured.bedrock) {
+      loadBedrockModels().then(() => { $("#s-bedrock-model").innerHTML = bedrockOptions(state.settings.bedrock_model); })
+        .catch(() => { /* Load shows the error */ });
+    }
   }
   renderAIDefault();
   $("#s-bedrock-st").textContent = s.ai_configured.bedrock ? "· AWS credentials found" : "· no AWS credentials found";
@@ -1669,18 +1674,28 @@ $("#pick-bucket").onclick = () => picker("Choose the software repository bucket"
 
 /* ======================================================= Bedrock models === */
 let bedrockModels = null;
+let bedrockLoading = null; // in-flight request, shared by the Settings page and the AI assistant
 async function loadBedrockModels(force = false) {
   if (bedrockModels && !force) return bedrockModels;
-  const r = await api("GET", "/api/bedrock/models");
-  bedrockModels = r.models;
-  return bedrockModels;
+  if (!bedrockLoading || force) {
+    bedrockLoading = api("GET", "/api/bedrock/models")
+      .then((r) => (bedrockModels = r.models))
+      .finally(() => { bedrockLoading = null; });
+  }
+  return bedrockLoading;
 }
 function bedrockOptions(selected) {
   const groups = {};
   for (const m of bedrockModels || []) (groups[m.provider || "Other"] ||= []).push(m);
-  const opts = Object.entries(groups).map(([prov, ms]) => `<optgroup label="${esc(prov)}">${ms.map((m) =>
-    `<option value="${esc(m.id)}" ${m.id === selected ? "selected" : ""}>${esc(m.name)}${m.kind === "inference profile" ? " · profile" : ""} (${esc(m.id)})</option>`).join("")}</optgroup>`).join("");
-  return `<option value="">Select a model…</option>` + opts;
+  const tag = (m) => (m.kind === "inference profile" ? " · profile" : m.kind === "application profile" ? " · your profile" : "")
+    + (m.legacy ? " · legacy" : "");
+  const opts = Object.entries(groups).map(([prov, ms]) => `<optgroup label="${esc(prov)} (${ms.length})">${ms.map((m) =>
+    `<option value="${esc(m.id)}" ${m.id === selected ? "selected" : ""}>${esc(m.name)}${tag(m)} (${esc(m.id)})</option>`).join("")}</optgroup>`).join("");
+  // Keep a saved model that is no longer listed (other region, access removed) selectable.
+  const missing = selected && !(bedrockModels || []).some((m) => m.id === selected)
+    ? `<option value="${esc(selected)}" selected>${esc(selected)} (not listed in this region)</option>` : "";
+  const total = (bedrockModels || []).length;
+  return `<option value="">Select a model… (${total} available, ${Object.keys(groups).length} providers)</option>` + missing + opts;
 }
 $("#s-bedrock-load").onclick = async () => {
   const sel = $("#s-bedrock-model");

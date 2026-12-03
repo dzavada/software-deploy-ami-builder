@@ -140,51 +140,91 @@ def bedrock_client(service: str):
                           config=Config(read_timeout=600, retries={"max_attempts": 3, "mode": "standard"}))
 
 
-def bedrock_models() -> list[dict]:
-    """Text models you can call: on-demand models plus inference profiles.
+# Display names for provider prefixes in model / inference-profile IDs, used when
+# the foundation-model list doesn't name the provider (e.g. "us.meta.llama...").
+_PROVIDER_NAMES = {
+    "amazon": "Amazon", "anthropic": "Anthropic", "cohere": "Cohere", "meta": "Meta",
+    "mistral": "Mistral AI", "deepseek": "DeepSeek", "openai": "OpenAI", "google": "Google",
+    "qwen": "Qwen", "writer": "Writer", "xai": "xAI", "minimax": "MiniMax", "moonshot": "Moonshot AI",
+    "moonshotai": "Moonshot AI", "nvidia": "NVIDIA", "zai": "Z.AI", "ai21": "AI21 Labs",
+    "stability": "Stability AI", "twelvelabs": "TwelveLabs", "luma": "Luma AI",
+}
+# Models that report text in/out but can't answer a plain text prompt through the
+# Converse API: rerankers, embeddings, speech-to-speech and video-only models.
+_NOT_CHAT = ("rerank", "embed", "sonic", "pegasus", "marengo")
+# Prefixes of cross-region inference profile IDs ("us.", "eu.", "global.", ...).
+_GEO_PREFIXES = {"us", "eu", "apac", "ap", "us-gov", "ca", "jp", "au", "global"}
 
-    Many newer models (including recent Claude models) can only be invoked
-    through an inference profile ID such as "us.anthropic....", so both lists
-    are returned.
+
+def _id_provider(model_id: str) -> str:
+    parts = model_id.split(".")
+    if len(parts) > 1 and parts[0] in _GEO_PREFIXES:
+        parts = parts[1:]
+    key = parts[0].lower()
+    return _PROVIDER_NAMES.get(key, key[:1].upper() + key[1:])
+
+
+def _paged(fn, key: str, **kwargs):
+    token = None
+    while True:
+        resp = fn(**kwargs, **({"nextToken": token} if token else {}))
+        yield from resp.get(key, [])
+        token = resp.get("nextToken")
+        if not token:
+            return
+
+
+def bedrock_models() -> list[dict]:
+    """Every Bedrock model in the region that takes text and returns text, from
+    any provider: on-demand foundation models plus inference profiles.
+
+    Many newer models (including recent Claude and Amazon Nova models) can only
+    be invoked through an inference profile ID such as "us.anthropic....", so
+    both lists are returned. Legacy models are kept (they still work until their
+    end-of-life date) but marked. Image, video and embedding models are left out
+    because the assistant needs a text answer.
     """
     br = bedrock_client("bedrock")
     out = []
-    names = {}
-    for m in br.list_foundation_models(byOutputModality="TEXT")["modelSummaries"]:
-        names[m["modelArn"]] = (m.get("providerName", ""), m.get("modelName", m["modelId"]))
-        if m.get("modelLifecycle", {}).get("status") == "LEGACY":
+    by_id = {}  # modelId -> foundation model summary, for every model in the region
+    for m in br.list_foundation_models()["modelSummaries"]:
+        by_id[m["modelId"]] = m
+
+    def text_model(m: dict) -> bool:
+        if any(w in m["modelId"].lower() for w in _NOT_CHAT):
+            return False
+        return "TEXT" in m.get("inputModalities", []) and "TEXT" in m.get("outputModalities", [])
+
+    def provider_of(m: dict | None, fallback_id: str) -> str:
+        # Normalise through the ID prefix so "Amazon" and "amazon" end up in one group.
+        name = (m or {}).get("providerName", "")
+        return _PROVIDER_NAMES.get(name.lower().replace(" ", "").replace(".", ""), name) or _id_provider(fallback_id)
+
+    for m in by_id.values():
+        if not text_model(m) or "ON_DEMAND" not in m.get("inferenceTypesSupported", []):
             continue
-        if "TEXT" not in m.get("inputModalities", []):
-            continue
-        if "ON_DEMAND" in m.get("inferenceTypesSupported", []):
-            out.append({"id": m["modelId"], "name": m.get("modelName", m["modelId"]),
-                        "provider": m.get("providerName", ""), "kind": "on-demand"})
-    try:
-        token = None
-        while True:
-            kwargs = {"maxResults": 1000, "typeEquals": "SYSTEM_DEFINED"}
-            if token:
-                kwargs["nextToken"] = token
-            resp = br.list_inference_profiles(**kwargs)
-            for p in resp.get("inferenceProfileSummaries", []):
+        out.append({"id": m["modelId"], "name": m.get("modelName", m["modelId"]),
+                    "provider": provider_of(m, m["modelId"]), "kind": "on-demand",
+                    "legacy": m.get("modelLifecycle", {}).get("status") == "LEGACY"})
+
+    for kind, ptype in (("inference profile", "SYSTEM_DEFINED"), ("application profile", "APPLICATION")):
+        try:
+            for p in _paged(br.list_inference_profiles, "inferenceProfileSummaries", maxResults=1000, typeEquals=ptype):
                 if p.get("status") != "ACTIVE":
                     continue
-                provider = ""
-                for model in p.get("models", []):
-                    arn = model.get("modelArn", "")
-                    match = next((v for k, v in names.items() if k.split("/")[-1] == arn.split("/")[-1]), None)
-                    if match:
-                        provider = match[0]
-                        break
-                out.append({"id": p["inferenceProfileId"], "name": p.get("inferenceProfileName", p["inferenceProfileId"]),
-                            "provider": provider or p["inferenceProfileId"].split(".")[1 if p["inferenceProfileId"].count(".") > 1 else 0],
-                            "kind": "inference profile"})
-            token = resp.get("nextToken")
-            if not token:
-                break
-    except (ClientError, BotoCoreError):
-        pass  # older regions / missing permission: on-demand list still works
-    out.sort(key=lambda m: (m["provider"].lower(), m["name"].lower(), m["kind"]))
+                models = [by_id.get(x.get("modelArn", "").split("/")[-1]) for x in p.get("models", [])]
+                known = [m for m in models if m]
+                if known and not any(text_model(m) for m in known):
+                    continue  # image / video / embedding profile
+                pid = p["inferenceProfileId"]
+                base = known[0] if known else None
+                out.append({"id": pid if ptype == "SYSTEM_DEFINED" else p.get("inferenceProfileArn", pid),
+                            "name": p.get("inferenceProfileName", pid),
+                            "provider": provider_of(base, base["modelId"] if base else pid), "kind": kind,
+                            "legacy": bool(base) and base.get("modelLifecycle", {}).get("status") == "LEGACY"})
+        except (ClientError, BotoCoreError):
+            pass  # older regions / missing permission: the on-demand list still works
+    out.sort(key=lambda m: (m["provider"].lower(), m["legacy"], m["name"].lower(), m["kind"]))
     return out
 
 
