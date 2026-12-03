@@ -1,0 +1,32 @@
+name: Nuke
+version: "15.1v3"
+category: 2D
+vendor: Foundry
+description: Nuke / NukeX / Nuke Studio 15.1v3 for Linux.
+platform: linux
+files:
+  - Nuke15.1v3-linux-x86_64.run
+
+options:
+  - key: install_root
+    label: Install root
+    default: /opt
+    description: Nuke is installed into <root>/Nuke15.1v3
+  - key: license_server
+    label: Foundry licence server (port@host)
+    default: 4101@license.studio.local
+
+pre_install:
+  - dnf install -y libglvnd-opengl mesa-libGLU libXv libXi libXrender libXcomposite libXtst alsa-lib nss
+
+install:
+  - mkdir -p {{install_root}}
+  - "$PKG_DIR/Nuke15.1v3-linux-x86_64.run --accept-foundry-eula --prefix={{install_root}}"
+
+environment:
+  foundry_LICENSE: "{{license_server}}"
+path:
+  - "{{install_root}}/Nuke15.1v3"
+
+verify: test -x {{install_root}}/Nuke15.1v3/Nuke15.1
+timeout_minutes: 20

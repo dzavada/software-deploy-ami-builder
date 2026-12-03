@@ -1,0 +1,42 @@
+# Software deployment manifest. Docs: docs/MANIFEST.md
+name: Nuke
+version: "16.1v1"
+category: 2D
+vendor: ""
+description: ""
+platform: linux            # linux | windows
+
+# Files from this folder to download onto the instance (default: every
+# non-YAML file in the folder). They land in $PKG_DIR.
+# files:
+#   - my-installer.run
+
+# Values the operator can change in the Deploy screen. Use them as {{key}}.
+options:
+  - key: install_dir
+    label: Install directory
+    default: /opt/nuke/16.1v1
+  - key: license_server
+    label: Autodesk licence server (hostname)
+    default: license.studio.local
+  - key: product_key
+    label: Autodesk product key
+    default: 657Q1
+  - key: product_version
+    label: Licensing product version
+    default: 2025.0.0.F
+pre_install: []
+
+install:
+  - mkdir -p {{install_dir}}
+  - echo "Replace these steps with the real install commands"
+
+post_install: []
+
+# Written to /etc/profile.d (Linux) or machine environment (Windows).
+environment: {}
+path:
+  - "{{install_dir}}"
+
+verify: ""
+timeout_minutes: 30

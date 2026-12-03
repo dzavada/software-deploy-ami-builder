@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Software Deploy & AMI Builder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script>
+    // Apply the saved theme before first paint (light / dark / system).
+    try { const t = localStorage.getItem("swdeploy.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 2.3L18.6 8 12 11.7 5.4 8 12 4.3ZM5 9.7l6 3.4v6.6l-6-3.3V9.7Zm8 10v-6.6l6-3.4v6.7l-6 3.3Z" fill="currentColor"/></svg>
+    <span>Software Deploy <span class="brand-sub">&amp; AMI Builder</span></span>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="deploy" class="active">Deploy</button>
+    <button data-tab="repo">Repository</button>
+    <button data-tab="aws">AWS</button>
+    <button data-tab="jobs">Jobs <span id="jobs-badge" class="badge hidden"></span></button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <label class="region-pick" title="AWS credentials profile (from ~/.aws/config and ~/.aws/credentials)">
+    <select id="profile-select"><option value="">default credentials</option></select></label>
+  <label class="region-pick region-only" title="AWS region used for scanning and deployments">
+    <select id="region-select"><option></option></select></label>
+  <div class="conn" id="conn" title="Connection status"><span class="dot"></span><span id="conn-text">…</span></div>
+  <button class="theme-btn" id="theme-btn" title="Theme: system" aria-label="Toggle colour theme">◐</button>
+</header>
+
+<main>
+  <!-- ============================ DEPLOY ============================ -->
+  <section id="tab-deploy" class="tab active">
+    <div class="page-head">
+      <div class="crumbs"><span>Software Deploy</span><span class="sep">›</span><span>Deploy</span></div>
+      <h1>Deploy software</h1>
+      <p>Pick software from the repository, choose a base AMI or an existing instance, and optionally capture the result as a tagged AMI.</p>
+    </div>
+    <div class="content deploy-content">
+        <div class="panel">
+          <div class="panel-head"><h2>Target</h2>
+            <div><button class="btn ghost" id="btn-preview">Preview install scripts</button>
+              <button class="btn primary" id="btn-deploy">Start deployment</button></div></div>
+          <div class="target-os">
+            <span class="seg-label">Target OS</span>
+            <div class="segbtns" id="platform-seg" role="radiogroup" aria-label="Target operating system">
+              <button type="button" data-plat="linux" role="radio">Linux</button>
+              <button type="button" data-plat="windows" role="radio">Windows</button>
+            </div>
+            <small id="platform-hint" class="muted"></small>
+          </div>
+          <div class="seg" id="source-seg">
+            <label><input type="radio" name="source" value="ami" checked> Launch new instance from AMI</label>
+            <label><input type="radio" name="source" value="instance"> Use existing instance</label>
+          </div>
+
+          <div id="src-ami" class="grid">
+            <label>Base AMI ID <span class="with-btn"><input id="f-ami" placeholder="ami-0123456789abcdef0"><button class="btn ghost small" id="pick-ami" type="button">Browse…</button></span>
+              <small id="ami-info" class="muted"></small></label>
+            <label>Instance type <input id="f-itype" placeholder="m6i.xlarge"></label>
+            <label>Build instance name <input id="f-iname" placeholder="swdeploy-build"></label>
+            <label>Root volume (GiB) <input id="f-vol" type="number" min="8" placeholder="AMI default"></label>
+            <label>Subnet <input id="f-subnet" list="dl-subnets" placeholder="subnet-… (default VPC if empty)"></label>
+            <label>Security group IDs <input id="f-sgs" list="dl-sgs" placeholder="sg-…, sg-…"></label>
+            <label>IAM instance profile <input id="f-profile" list="dl-profiles" placeholder="needs AmazonSSMManagedInstanceCore"></label>
+            <label>Key pair (optional) <input id="f-key" list="dl-keys" placeholder="for SSH/RDP debugging"></label>
+          </div>
+          <div id="src-instance" class="grid hidden">
+            <label>Instance ID <span class="with-btn"><input id="f-instance" list="dl-instances" placeholder="i-0123456789abcdef0"><button class="btn ghost small" id="pick-instance" type="button">Browse…</button></span>
+              <small class="muted">Must be running (or stopped) and online in SSM.</small></label>
+          </div>
+          <datalist id="dl-subnets"></datalist><datalist id="dl-sgs"></datalist>
+          <datalist id="dl-profiles"></datalist><datalist id="dl-keys"></datalist><datalist id="dl-instances"></datalist>
+        </div>
+
+
+        <div class="panel tabs-panel">
+          <div class="subtabs deploy-tabs" id="deploy-tabs" role="tablist"></div>
+
+          <div class="dtab" id="dtab-software">
+            <div class="sw-head">
+              <h3>Bundles <span class="muted small">(pre-selected sets of software, managed in the Repository tab)</span></h3>
+            </div>
+            <div id="bundle-cards" class="bundle-cards"></div>
+
+            <div class="sw-head">
+              <h3>Software catalog <span class="muted small" id="sel-count"></span></h3>
+              <div class="btn-row">
+                <input type="search" id="catalog-search" placeholder="Filter (e.g. nuke, 3D, 2025)…">
+                <button class="btn ghost small" id="cat-expand" type="button">Expand all</button>
+                <button class="btn ghost small" id="cat-collapse" type="button">Collapse all</button>
+                <button class="btn ghost small" id="sel-clear" type="button">Clear selection</button>
+                <button class="icon-btn" id="catalog-refresh" title="Reload from repository">⟳</button>
+              </div>
+            </div>
+            <div class="location muted" id="catalog-location"></div>
+            <div id="catalog-tree" class="tree cat-grid"></div>
+          </div>
+
+          <div class="dtab hidden" id="dtab-pkg"></div>
+
+          <div class="dtab hidden" id="dtab-completion">
+          <label class="check big"><input type="checkbox" id="f-create-ami">
+            <span>Create an AMI with this software installed <span class="muted">(otherwise the instance is left as-is)</span></span></label>
+          <div id="ami-opts" class="hidden">
+            <div class="grid">
+              <label>AMI name <input id="f-ami-name" placeholder="vfx-workstation-2026-11-16"></label>
+              <label>Description <input id="f-ami-desc" placeholder="Nuke 15.1v3, Maya 2025.2, Blender 4.2.3"></label>
+            </div>
+            <label class="check"><input type="checkbox" id="f-reboot" checked> Reboot instance before imaging (consistent filesystem)</label>
+            <label class="check"><input type="checkbox" id="f-terminate"> Terminate the build instance after the AMI is available</label>
+            <div class="tags-head">
+              <h3>AMI tags <span class="muted">(applied to the image and its snapshots)</span></h3>
+              <button class="btn ghost small" id="tag-add">+ Add tag</button>
+            </div>
+            <div id="tag-rows" class="tag-rows"></div>
+            <p class="muted small">Added automatically: <code>Name</code> (if not set), <code>swdeploy:job</code>, <code>swdeploy:packages</code>.</p>
+          </div>
+          </div>
+        </div>
+      </div>
+  </section>
+
+  <!-- ========================== REPOSITORY ========================== -->
+  <section id="tab-repo" class="tab">
+    <div class="page-head">
+      <div class="crumbs"><span>Software Deploy</span><span class="sep">›</span><span>Repository</span></div>
+      <h1>Software repository</h1>
+      <p>Upload installers, manage install.yaml manifests, and get help from an AI assistant.</p>
+    </div>
+    <div class="split">
+      <aside class="panel catalog-panel">
+        <div class="panel-head">
+          <h2>Repository</h2>
+          <div>
+            <button class="icon-btn" id="repo-refresh" title="Reload">⟳</button>
+            <button class="btn ghost small" id="repo-new-bundle">+ Bundle</button>
+            <button class="btn primary small" id="repo-new">+ Package</button>
+          </div>
+        </div>
+        <div class="location muted" id="repo-location"></div>
+        <div class="btn-row"><button class="btn ghost small" id="repo-expand" type="button">Expand all</button>
+          <button class="btn ghost small" id="repo-collapse" type="button">Collapse all</button>
+          <span class="segbtns small" id="repo-plat" role="radiogroup" aria-label="Show platform">
+            <button type="button" data-plat="all" role="radio">All</button>
+            <button type="button" data-plat="linux" role="radio">Linux</button>
+            <button type="button" data-plat="windows" role="radio">Windows</button></span></div>
+        <div id="repo-tree" class="tree"></div>
+      </aside>
+
+      <div class="content" id="repo-content">
+        <div class="panel"><p class="empty">Select a package version on the left, or create a new package.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== AWS ============================== -->
+  <section id="tab-aws" class="tab">
+    <div class="page-head">
+      <div class="crumbs"><span>Software Deploy</span><span class="sep">›</span><span>AWS resources</span></div>
+      <h1>AWS resources</h1>
+      <p>Browse the S3 buckets, AMIs and EC2 instances in the selected region.</p>
+    </div>
+    <div class="content">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>AWS resources in <span id="aws-region-label"></span></h2>
+          <span class="muted small" id="aws-ident"></span>
+        </div>
+        <div class="seg" id="aws-seg">
+          <label><input type="radio" name="awsview" value="buckets" checked> S3 buckets</label>
+          <label><input type="radio" name="awsview" value="amis"> AMIs</label>
+          <label><input type="radio" name="awsview" value="instances"> Instances</label>
+        </div>
+        <div id="aws-view"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== JOBS ============================= -->
+  <section id="tab-jobs" class="tab">
+    <div class="page-head">
+      <div class="crumbs"><span>Software Deploy</span><span class="sep">›</span><span>Jobs</span></div>
+      <h1>Deployment jobs</h1>
+      <p>Track install progress, output, and the AMIs each build produced.</p>
+    </div>
+    <div class="split">
+      <aside class="panel catalog-panel">
+        <div class="panel-head"><h2>Deployments</h2><span class="btn-row"><button class="btn ghost small" id="jobs-clear">Clear…</button><button class="icon-btn" id="jobs-refresh" title="Refresh">⟳</button></span></div>
+        <div id="jobs-list" class="jobs-list"></div>
+      </aside>
+      <div class="content" id="job-detail">
+        <div class="panel"><p class="empty">No deployment selected.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ SETTINGS =========================== -->
+  <section id="tab-settings" class="tab">
+    <div class="page-head">
+      <div class="crumbs"><span>Software Deploy</span><span class="sep">›</span><span>Settings</span></div>
+      <h1>Settings</h1>
+      <p>Repository location, AWS credentials and region, deploy defaults, and AI providers.</p>
+    </div>
+    <div class="content narrow">
+      <div class="subtabs" role="tablist">
+        <button type="button" role="tab" data-stab="aws" class="active">Repository &amp; AWS</button>
+        <button type="button" role="tab" data-stab="ai">AI assistant</button>
+      </div>
+      <div class="panel stab" id="stab-aws">
+        <div class="panel-head"><h2>Repository &amp; AWS</h2></div>
+        <div class="seg">
+          <label><input type="radio" name="mode" value="aws"> AWS (S3 + EC2 + SSM)</label>
+          <label><input type="radio" name="mode" value="local"> Local demo (folder on disk, simulated deploys)</label>
+        </div>
+        <div class="grid">
+          <label>AWS region <input id="s-region"></label>
+          <label>AWS profile <input id="s-profile" list="dl-profiles-aws" placeholder="default credentials chain"></label>
+          <datalist id="dl-profiles-aws"></datalist>
+          <label>S3 bucket <span class="with-btn"><input id="s-bucket" placeholder="my-studio-software"><button class="btn ghost small" id="pick-bucket" type="button">Browse…</button></span></label>
+          <label>S3 prefix <input id="s-prefix" placeholder="optional, e.g. software/"></label>
+          <label>Local repository folder <input id="s-local"></label>
+          <label>Presigned URL lifetime (hours) <input id="s-presign" type="number" min="1" max="168"></label>
+        </div>
+        <h3>Deploy form defaults</h3>
+        <div class="grid">
+          <label>Instance type <input id="s-itype"></label>
+          <label>Instance profile <input id="s-profile-def"></label>
+          <label>Subnet ID <input id="s-subnet"></label>
+          <label>Security group IDs <input id="s-sgs"></label>
+        </div>
+        <div class="actions left">
+          <button class="btn primary" id="s-save">Save settings</button>
+          <button class="btn ghost" id="s-test">Test connection</button>
+          <span id="s-test-out" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="panel stab hidden" id="stab-ai">
+        <div class="panel-head"><h2>AI assistant</h2></div>
+        <h3 style="margin-top:0">Default</h3>
+        <p class="muted small">Used by the AI assistant in the Repository editor. Picking a provider or model there also updates this default.</p>
+        <div class="grid ai-grid">
+          <label>Default provider <select id="s-ai-provider">
+            <option value="claude">Claude (Anthropic API)</option><option value="openai">OpenAI</option>
+            <option value="gemini">Gemini (Google)</option><option value="bedrock">Amazon Bedrock</option></select>
+            <small id="s-ai-provider-st"></small></label>
+          <label>Default model <input id="s-ai-model-view" disabled></label>
+        </div>
+        <h3>API keys and models</h3>
+        <p class="muted small">Keys typed here are kept in server memory only (lost on restart). For permanent keys set
+          <code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code> or <code>GEMINI_API_KEY</code> in <code>.env</code>.</p>
+        <div class="grid ai-grid">
+          <label>Claude API key <input id="s-claude-key" type="password" autocomplete="off"><small id="s-claude-st"></small></label>
+          <label>Claude model <input id="s-claude-model"></label>
+          <label>OpenAI API key <input id="s-openai-key" type="password" autocomplete="off"><small id="s-openai-st"></small></label>
+          <label>OpenAI model <input id="s-openai-model"></label>
+          <label>Gemini API key <input id="s-gemini-key" type="password" autocomplete="off"><small id="s-gemini-st"></small></label>
+          <label>Gemini model <input id="s-gemini-model"></label>
+        </div>
+        <h3>Amazon Bedrock <span class="muted" id="s-bedrock-st"></span></h3>
+        <p class="muted small">Uses your AWS credentials (no API key). Needs <code>bedrock:ListFoundationModels</code>,
+          <code>bedrock:ListInferenceProfiles</code> and <code>bedrock:InvokeModel</code>, plus model access enabled in the Bedrock console.</p>
+        <div class="grid ai-grid">
+          <label>Bedrock region <input id="s-bedrock-region" list="dl-regions" placeholder="same as AWS region"></label>
+          <label>Default Bedrock model <span class="with-btn"><select id="s-bedrock-model"><option value="">(load models)</option></select>
+            <button class="btn ghost small" id="s-bedrock-load" type="button">Load</button></span></label>
+        </div>
+        <datalist id="dl-regions"></datalist>
+        <div class="actions left"><button class="btn primary" id="s-save-ai">Save AI settings</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Modal -->
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="modal-title"></h2><button class="icon-btn" id="modal-close">✕</button></div>
+    <div id="modal-body" class="modal-body"></div>
+  </div>
+</div>
+<div id="stale-banner" class="stale-banner hidden" role="alert"></div>
+<div id="toasts" class="toasts"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

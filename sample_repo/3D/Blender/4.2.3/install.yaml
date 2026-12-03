@@ -1,0 +1,29 @@
+name: Blender
+version: "4.2.3"
+category: 3D
+vendor: Blender Foundation
+description: Blender 4.2.3 LTS (portable tarball) for Linux.
+platform: linux
+files:
+  - blender-4.2.3-linux-x64.tar.xz
+
+options:
+  - key: install_dir
+    label: Install directory
+    default: /opt/blender/4.2.3
+
+pre_install:
+  - dnf install -y libXi libXxf86vm libXfixes libXrender libSM mesa-libGL libxkbcommon
+
+install:
+  - mkdir -p {{install_dir}}
+  - tar -xf "$PKG_DIR/blender-4.2.3-linux-x64.tar.xz" -C {{install_dir}} --strip-components=1
+  - ln -sfn {{install_dir}} /opt/blender/current
+
+environment:
+  BLENDER_HOME: "{{install_dir}}"
+path:
+  - "{{install_dir}}"
+
+verify: "{{install_dir}}/blender -b --version"
+timeout_minutes: 15

@@ -1,0 +1,48 @@
+name: Maya
+version: "2025.2"
+category: 3D
+vendor: Autodesk
+description: >
+  Autodesk Maya 2025 Update 2 for RHEL/Rocky 8-9, network licensed.
+  Upload the Linux tgz from Autodesk Account into this folder.
+platform: linux
+files:
+  - Autodesk_Maya_2025_2_Update_Linux_64bit.tgz
+
+options:
+  - key: license_server
+    label: Autodesk licence server (hostname)
+    default: license.studio.local
+  - key: product_key
+    label: Autodesk product key
+    default: 657Q1
+  - key: product_version
+    label: Licensing product version
+    default: 2025.0.0.F
+
+pre_install:
+  - dnf install -y libXp libXmu libXpm libXi libXinerama libXrandr libXcursor libXcomposite libXdamage mesa-libGLU fontconfig libpng15 xorg-x11-fonts-ISO8859-1-100dpi xorg-x11-fonts-ISO8859-1-75dpi || true
+
+install:
+  - mkdir -p "$PKG_DIR/extract"
+  - tar -xzf "$PKG_DIR/Autodesk_Maya_2025_2_Update_Linux_64bit.tgz" -C "$PKG_DIR/extract"
+  # Licensing service and helper first, then Maya itself.
+  - dnf install -y "$PKG_DIR"/extract/Packages/adsklicensing*.rpm
+  - dnf install -y "$PKG_DIR"/extract/Packages/adlmapps*.rpm || true
+  - dnf install -y "$PKG_DIR"/extract/Packages/Maya2025_64*.rpm
+  - >-
+    /opt/Autodesk/AdskLicensing/Current/helper/AdskLicensingInstHelper register
+    -pk {{product_key}} -pv {{product_version}} -el EN_US
+    -cf /var/opt/Autodesk/Adlm/Maya2025/MayaConfig.pit
+    -lm NETWORK -ls {{license_server}}
+
+post_install:
+  - rm -rf "$PKG_DIR/extract"
+
+environment:
+  MAYA_LOCATION: /usr/autodesk/maya2025
+path:
+  - /usr/autodesk/maya2025/bin
+
+verify: test -x /usr/autodesk/maya2025/bin/maya
+timeout_minutes: 45

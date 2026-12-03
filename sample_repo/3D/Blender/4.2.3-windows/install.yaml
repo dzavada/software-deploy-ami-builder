@@ -1,0 +1,25 @@
+name: Blender
+version: "4.2.3"
+category: 3D
+vendor: Blender Foundation
+description: Blender 4.2.3 LTS MSI for Windows Server / Windows workstations.
+platform: windows
+files:
+  - blender-4.2.3-windows-x64.msi
+
+options:
+  - key: install_dir
+    label: Install directory (where the MSI installs; used for PATH/verify)
+    default: C:\Program Files\Blender Foundation\Blender 4.2
+
+install:
+  - >-
+    $p = Start-Process msiexec.exe -Wait -PassThru -NoNewWindow -ArgumentList
+    '/i', "`"$env:PKG_DIR\blender-4.2.3-windows-x64.msi`"", '/qn', '/norestart', 'ALLUSERS=1';
+    if ($p.ExitCode -notin 0, 3010) { throw "msiexec failed with exit code $($p.ExitCode)" }
+
+path:
+  - "{{install_dir}}"
+
+verify: if (-not (Test-Path "{{install_dir}}\blender.exe")) { throw 'blender.exe not found' }
+timeout_minutes: 20

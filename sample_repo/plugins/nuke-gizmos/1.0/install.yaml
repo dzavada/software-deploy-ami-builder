@@ -1,0 +1,29 @@
+name: Studio Nuke Gizmos
+version: "1.0"
+category: plugins
+vendor: In-house
+description: Studio gizmo / python pack, loaded via NUKE_PATH.
+platform: linux
+files:
+  - nuke-gizmos-1.0.zip
+
+depends_on:
+  - 2D/Nuke/15.1v3
+
+options:
+  - key: install_dir
+    label: Install directory
+    default: /opt/nuke-plugins/studio-gizmos/1.0
+
+pre_install:
+  - dnf install -y unzip
+
+install:
+  - mkdir -p {{install_dir}}
+  - unzip -o "$PKG_DIR/nuke-gizmos-1.0.zip" -d {{install_dir}}
+
+environment:
+  NUKE_PATH: "{{install_dir}}:${NUKE_PATH}"
+
+verify: test -d {{install_dir}}
+timeout_minutes: 5
